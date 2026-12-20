@@ -22,10 +22,14 @@ export function github(env, net=(...args)=>globalThis.fetch(...args)) {
   catch{throw Object.assign(Error('GitHub network or timeout'),{transient:true});}
   if(!response.ok)throw reason(response.status);return response.json();
  }
- const credential=env.DOT_USE_TEST_TOKEN==='1' ? async()=>env.DOT_MAILBOX_TOKEN : appCredential({clientId:env.DOT_APP_CLIENT_ID,installationId:Number(env.DOT_APP_INSTALLATION_ID),repoId:Number(env.DOT_LAB_REPO_ID),privateJwk:env.DOT_APP_PRIVATE_JWK,readContents:env.DOT_FIXTURE_WITH_LAB_APP==='1'&&lab===code,network:net});
+ const test=env.DOT_USE_TEST_TOKEN==='1';
+ const app={clientId:env.DOT_APP_CLIENT_ID,installationId:Number(env.DOT_APP_INSTALLATION_ID),repoId:Number(env.DOT_LAB_REPO_ID),privateJwk:env.DOT_APP_PRIVATE_JWK,network:net};
+ const credential=test ? async()=>env.DOT_MAILBOX_TOKEN : appCredential({...app,profile:'lab-reader',readContents:env.DOT_FIXTURE_WITH_LAB_APP==='1'&&lab===code});
+ const writer=test ? credential : env.DOT_LAB_PR_WRITE==='1'?appCredential({...app,profile:'lab-pr-sender'}):null;
  const identity=c=>c.user?.login===env.DOT_ISSUER_LOGIN&&c.user?.type===env.DOT_ISSUER_TYPE&&(c.performed_via_github_app?.slug??null)===(env.DOT_ISSUER_APP||null);
  return {
   async publish(j){
+   if(!writer)throw Error('PR sender disabled');
    const {alg,...jwk}=JSON.parse(env.DOT_SIGN_PRIVATE_JWK);
    if(jwk.kty!=='OKP'||jwk.crv!=='Ed25519'||(alg&&!['Ed25519','EdDSA'].includes(alg)))throw Error('wrong signing key type');
    const key=await crypto.subtle.importKey('jwk',jwk,'Ed25519',false,['sign']);
@@ -35,7 +39,7 @@ export function github(env, net=(...args)=>globalThis.fetch(...args)) {
     const recent=await gh(pathComments+'?per_page=30&sort=created&direction=desc',await credential());
     const old=recent.find(c=>identity(c)&&c.body===body);if(old)return old.id;
    }
-   const c=await gh(pathComments,await credential(),{body});if(!identity(c)||c.body!==body||!Number.isSafeInteger(c.id))throw Error('unexpected sender identity');return c.id;
+   const c=await gh(pathComments,await writer(),{body});if(!identity(c)||c.body!==body||!Number.isSafeInteger(c.id))throw Error('unexpected sender identity');return c.id;
   },
   async fallback(j){
    if(j.repo!==code||!/^fixtures\/dot\/[a-z0-9][a-z0-9-]{0,60}\.txt$/.test(j.path)||!/^[a-f0-9]{40}$/.test(j.sha))throw Error('fixture outside allowlist');

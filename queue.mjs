@@ -58,7 +58,7 @@ export class Queue {
    if(!dispatch&&j.dotUntil>n){j.forceLocal=true;j.due=j.dotUntil;return null;}
    if(!dispatch&&s.localAttempts>=LOCAL_MAX){j.status='failed';j.reason='local daily budget exhausted';return null;}
    const budgetKey=j.id+':'+(j.generation+1);
-   const estimate=dispatch?(this.actions?{dotWakes:1,githubCalls:3,actionsMs:60000}:{dotWakes:1,githubCalls:j.attempts?3:2}):{githubCalls:1,localMs:IO_LEASE};
+   const estimate=dispatch?(this.actions?{dotWakes:1,githubCalls:3,actionsMs:60000}:{dotWakes:1,githubCalls:j.attempts?4:2}):{githubCalls:2,localMs:IO_LEASE};
    if(!reserve(s.budget,budgetKey,estimate)){j.status='failed';j.reason='global resource reservation refused';return null;}
    j.budgetKey=budgetKey;j.budgetDay=s.day;
    j.status=dispatch?'sending':'fallback';j.due=Math.min(j.expires,n+IO_LEASE);j.generation++;

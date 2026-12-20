@@ -70,7 +70,7 @@ async function diagnostics(req,e){
  } catch {return json(result);}
  let token;
  try {
-  const get=appCredential({clientId:e.DOT_APP_CLIENT_ID,installationId:Number(e.DOT_APP_INSTALLATION_ID),repoId:Number(e.DOT_LAB_REPO_ID),privateJwk:e.DOT_APP_PRIVATE_JWK,readContents:e.DOT_FIXTURE_WITH_LAB_APP==='1'});
+  const get=appCredential({clientId:e.DOT_APP_CLIENT_ID,installationId:Number(e.DOT_APP_INSTALLATION_ID),repoId:Number(e.DOT_LAB_REPO_ID),privateJwk:e.DOT_APP_PRIVATE_JWK,readContents:e.DOT_FIXTURE_WITH_LAB_APP==='1',profile:e.DOT_LAB_PR_WRITE==='1'?'lab-pr-sender':'legacy'});
   token=await get(); result.credential='ok';
  } catch(ex){
   result.credential=Number.isSafeInteger(ex.status)?ex.status:'failed'; return json(result);
@@ -83,7 +83,7 @@ async function diagnostics(req,e){
 }
 export default {async fetch(req,e){
  const p=new URL(req.url).pathname;
- if(req.method==='GET'&&p==='/healthz')return Response.json({service:'sentinela-dot-relay',enabled:active(e)},{headers:{'x-relay-revision':'transport-diag-2'}});
+ if(req.method==='GET'&&p==='/healthz')return Response.json({service:'sentinela-dot-relay',enabled:active(e)},{headers:{'x-relay-revision':'pr-scope-1'}});
  if(req.method==='POST'&&p==='/lab/diagnostics')return diagnostics(req,e);
  if(req.method!=='POST'||!active(e))return json({status:'not found'},404);
  if(p==='/lab/arm')return arm(req,e);
