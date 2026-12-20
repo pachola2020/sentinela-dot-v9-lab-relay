@@ -34,7 +34,7 @@ export function github(env, net=(...args)=>globalThis.fetch(...args)) {
    if(jwk.kty!=='OKP'||jwk.crv!=='Ed25519'||(alg&&!['Ed25519','EdDSA'].includes(alg)))throw Error('wrong signing key type');
    const key=await crypto.subtle.importKey('jwk',jwk,'Ed25519',false,['sign']);
    const {id,repo,sha,path,expected,kind,created,expires,dotUntil}=j;
-   const body=wrap('SENTINELA-DOT/1',await signMission({v:1,to:'dot',id,repo,sha,path,expected,kind,created,expires,dotUntil,mailboxRepo:lab,pr,maxLocalSeconds:300},key,env.DOT_SIGN_KEY_ID));
+   const body=wrap('SENTINELA-DOT/1',j.v9Envelope??await signMission({v:1,to:'dot',id,repo,sha,path,expected,kind,created,expires,dotUntil,mailboxRepo:lab,pr,maxLocalSeconds:300},key,env.DOT_SIGN_KEY_ID));
    if(j.attempts>1){
     const recent=await gh(pathComments+'?per_page=30&sort=created&direction=desc',await credential());
     const old=recent.find(c=>identity(c)&&c.body===body);if(old)return old.id;
@@ -71,6 +71,14 @@ export class DotBridge {
   try{
    if(req.method==='POST'&&p==='/receipt'){
     const r=await this.io.receipt(req);return r?res(await this.queue.acceptReceipt(r,n)):res({ignored:true},202);
+   }
+   if(p==='/v9-ingress'&&req.method==='POST'){
+    const {m,o,dot}=JSON.parse(new TextDecoder().decode(await readLimit(req,12000)));
+    return res(await this.queue.admitV9(m,o,dot,n),202);
+   }
+   if(/^\/v9-result\/[a-f0-9]{64}$/.test(p)&&req.method==='GET'){
+    const id=p.split('/').pop(), j=(await this.queue.snapshot()).jobs[id];
+    return j?.v9Envelope?res({id,status:j.status,proof:j.proof??null}):res({error:'not found'},404);
    }
    // Accessible through the Durable Object binding only. No routes below are proxied publicly.
    if(p==='/enqueue'&&req.method==='POST')return res(await this.queue.enqueue(JSON.parse(new TextDecoder().decode(await readLimit(req,4096))),n),202);

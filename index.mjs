@@ -1,6 +1,6 @@
 import bridge,{DotBridge} from './worker.mjs';
 import broker,{V9Broker} from './v9-transport/broker-worker.mjs';
-import {verifyWebhook,signMission} from './protocol.mjs';
+import {verifyWebhook,signMission,verifyMission,digest} from './protocol.mjs';
 import {appCredential} from './app-token.mjs';
 export {DotBridge,V9Broker};
 const json=(r,n=200)=>Response.json(r,{status:n});
@@ -81,12 +81,40 @@ async function diagnostics(req,e){
  } catch {}
  return json(result);
 }
+// Test-only V9 ingress: fixed fixture, pinned issuer and authenticated one-mission window.
+async function v9Ingress(req,e,path){
+ const now=Date.now(), cut=Date.parse(e.LAB_CANARY_ARMED_UNTIL??'');
+ if(e.DOT_V9_INGRESS!=='1'||!(cut>now&&cut-now<=3600000)||!hex(e.LAB_FIXTURE_SHA,40)||!hex(e.LAB_FIXTURE_DIGEST,64)||
+ !/^fixtures\/dot\/[a-z0-9][a-z0-9-]{0,60}\.txt$/.test(e.LAB_FIXTURE_PATH??'')||
+ !/^[A-Za-z0-9+/]{43}=$/.test(e.DOT_V9_PUBLIC_RAW??''))return json({status:'not found'},404);
+ const r=req.body?.getReader();if(!r)return json({status:'unauthorized'},401);
+ const buf=new Uint8Array(8192);let len=0;
+ while(true){const x=await r.read();if(x.done)break;if(len+x.value.length>buf.length){await r.cancel();return json({status:'unauthorized'},401);}buf.set(x.value,len);len+=x.value.length;}
+ const bytes=buf.slice(0,len);
+ if(!await verifyWebhook(e.LAB_CANARY_CONTROL,req.headers.get('x-hub-signature-256'),bytes))return json({status:'unauthorized'},401);
+ const ns=e.DOT_BRIDGE, target=ns.get(ns.idFromName('dot-bridge-v1'));
+ const id=await digest(JSON.stringify([1,'hash_fixture',e.DOT_LAB_REPO,e.LAB_FIXTURE_SHA,e.LAB_FIXTURE_PATH,e.LAB_FIXTURE_DIGEST]));
+ if(path==='/lab/v9-result'){
+  if(new TextDecoder().decode(bytes)!=='v9-result:'+id)return json({status:'invalid'},400);
+  const read=await target.fetch('https://internal/v9-result/'+id);
+  return read.ok?read:json({status:'not found'},read.status);
+ }
+ try{
+  const o=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  const key=await crypto.subtle.importKey('raw',Uint8Array.from(atob(e.DOT_V9_PUBLIC_RAW),c=>c.charCodeAt(0)),'Ed25519',false,['verify']);
+  const m=await verifyMission(o,{'isolated-v9-1':key},{repo:e.DOT_LAB_REPO,mailboxRepo:e.DOT_LAB_REPO,pr:Number(e.DOT_MAILBOX_PR)},now);
+  if(m.id!==id||m.sha!==e.LAB_FIXTURE_SHA||m.path!==e.LAB_FIXTURE_PATH||m.expected!==e.LAB_FIXTURE_DIGEST||m.expires>cut||
+   m.dotUntil-now<1000||m.expires-m.dotUntil<26000)throw Error('fixture');
+  return target.fetch('https://internal/v9-ingress',{method:'POST',body:JSON.stringify({m,o,dot:e.DOT_LAB_PR_WRITE==='1'})});
+ }catch{return json({status:'mission refused'},403);}
+}
 export default {async fetch(req,e){
  const p=new URL(req.url).pathname;
  if(req.method==='GET'&&p==='/healthz')return Response.json({service:'sentinela-dot-relay',enabled:active(e)},{headers:{'x-relay-revision':'pr-scope-1'}});
  if(req.method==='POST'&&p==='/lab/diagnostics')return diagnostics(req,e);
  if(req.method!=='POST'||!active(e))return json({status:'not found'},404);
- if(p==='/lab/arm')return arm(req,e);
+ if(p==='/lab/v9-envelope'||p==='/lab/v9-result')return v9Ingress(req,e,p);
+ if(p==='/lab/arm')return e.DOT_V9_INGRESS==='1'?json({status:'not found'},404):arm(req,e);
  if(p!=='/github/events')return json({status:'not found'},404);
  const event=req.headers.get('x-github-event');
  if(event==='create')return broker.fetch(new Request('https://relay.internal/github/create',req),e);

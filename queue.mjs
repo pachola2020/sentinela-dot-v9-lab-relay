@@ -42,6 +42,23 @@ export class Queue {
    return {id:evidence,status:'queued',reused:false};
   },n);
  }
+ // Invoked only by the internal DO binding after a pinned V9 signature is verified.
+ async admitV9(m,o,dot,n){
+  if(!m||!o||typeof dot!=='boolean'||m.repo!==this.repo||!hex(m.id,64)||!(m.created<=n&&m.expires>m.dotUntil&&m.dotUntil>n))throw Err(400,'invalid admission');
+  return this.tx(async(s,t)=>{
+   const old=s.jobs[m.id];
+   if(old){
+    if(!old.v9Envelope||JSON.stringify(old.v9Envelope)!==JSON.stringify(o))throw Err(409,'evidence already reserved by another envelope');
+    return {id:m.id,status:old.status,reused:true,proof:old.proof??null};
+   }
+   const f=await t.get('fence:'+m.id);
+   if(f)return {id:m.id,status:f.status,reused:true,archived:true,proof:f.proof};
+   if(this.restoreOnly||Object.keys(s.jobs).length>=QUEUE_MAX||s.active||Object.values(s.jobs).some(j=>!terminal(j.status)))throw Err(409,'lab concurrency refused');
+   s.jobs[m.id]={id:m.id,repo:m.repo,sha:m.sha,path:m.path,expected:m.expected,kind:m.kind,priority:'critical',created:m.created,expires:m.expires,dotUntil:dot?m.dotUntil:n,due:n,attempts:0,status:'queued',generation:0,v9Envelope:o,forceLocal:!dot};
+   if(dot)s.enabled=true;
+   return {id:m.id,status:'queued',reused:false};
+  },n);
+ }
  async select(n){
   return this.tx(s=>{
    for(const j of Object.values(s.jobs))if(j.expires<=n&&!terminal(j.status)){j.status='expired';j.reason='deadline';if(s.active===j.id)s.active=null;}
