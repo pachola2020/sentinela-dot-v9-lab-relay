@@ -1,26 +1,30 @@
 import bridge,{DotBridge} from './worker.mjs';
 import broker,{V9Broker} from './v9-transport/broker-worker.mjs';
-import {verifyWebhook} from './protocol.mjs';
+import {verifyWebhook,signMission} from './protocol.mjs';
 import {appCredential} from './app-token.mjs';
 export {DotBridge,V9Broker};
 const json=(r,n=200)=>Response.json(r,{status:n});
 const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 const positive=v=>Number.isSafeInteger(Number(v))&&Number(v)>0;
-function active(e){
- return e.DOT_PUBLIC_ENABLE==='1'&&e.DOT_LAB_REPO===e.DOT_FIXTURE_REPO&&
+function scoped(e){
+ return e.DOT_LAB_REPO===e.DOT_FIXTURE_REPO&&
  /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(e.DOT_LAB_REPO??'')&&positive(e.DOT_LAB_REPO_ID)&&
  positive(e.DOT_MAILBOX_PR)&&positive(e.DOT_RECEIPT_ISSUE)&&e.DOT_MAILBOX_PR!==e.DOT_RECEIPT_ISSUE&&
  e.DOT_USE_TEST_TOKEN!=='1';
 }
+function active(e){return e.DOT_PUBLIC_ENABLE==='1'&&scoped(e);}
+async function command(req,e){
+ const r=req.body?.getReader();if(!r)return null;
+ const bytes=new Uint8Array(128);let n=0;
+ for(;;){const x=await r.read();if(x.done)break;if(n+x.value.length>128){await r.cancel();return null;}bytes.set(x.value,n);n+=x.value.length;}
+ const body=bytes.slice(0,n);
+ if(!await verifyWebhook(e.LAB_CANARY_CONTROL,req.headers.get('x-hub-signature-256'),body))return null;
+ return new TextDecoder().decode(body);
+}
 async function arm(req,e){
  const now=Date.now(),deadline=Date.parse(e.LAB_CANARY_ARMED_UNTIL??'');
  if(!Number.isFinite(deadline)||deadline<=now||deadline-now>3600000)return json({status:'disabled'},503);
- const r=req.body?.getReader();if(!r)return json({status:'unauthorized'},401);
- const bytes=new Uint8Array(128);let n=0;
- for(;;){const x=await r.read();if(x.done)break;if(n+x.value.length>128){await r.cancel();return json({status:'unauthorized'},401);}bytes.set(x.value,n);n+=x.value.length;}
- const body=bytes.slice(0,n);
- if(!await verifyWebhook(e.LAB_CANARY_CONTROL,req.headers.get('x-hub-signature-256'),body))return json({status:'unauthorized'},401);
- const verb=new TextDecoder().decode(body);
+ const verb=await command(req,e);
  if(verb==='sentinela-dot-preflight-v1')return preflight(e);
  if(verb!=='sentinela-dot-arm-v1')return json({status:'unauthorized'},401);
  if(!hex(e.LAB_FIXTURE_SHA,40)||!hex(e.LAB_FIXTURE_DIGEST,64)||
@@ -50,9 +54,37 @@ async function preflight(e){
  }catch{}
  return json(result);
 }
+// Separate diagnostic: no queue, alarms, webhook changes or valid comment.
+async function diagnostics(req,e){
+ const until=Date.parse(e.DOT_LAB_DIAGNOSTIC_UNTIL??''), now=Date.now();
+ if(!scoped(e)||e.DOT_PUBLIC_ENABLE!=='0'||!(until>now&&until-now<=600000))return json({status:'not found'},404);
+ if(await command(req,e)!=='sentinela-dot-transport-diagnostic-v1')return json({status:'unauthorized'},401);
+ const result={sign:'failed',credential:'not-run',commentStatus:null,unexpectedWrite:false};
+ try {
+  const {alg,...jwk}=JSON.parse(e.DOT_SIGN_PRIVATE_JWK);
+  if(jwk.kty!=='OKP'||jwk.crv!=='Ed25519'||(alg&&!['Ed25519','EdDSA'].includes(alg)))return json(result);
+  const key=await crypto.subtle.importKey('jwk',jwk,'Ed25519',false,['sign']);
+  const proof=await signMission({probe:'not-a-mission'},key,'diagnostic-only');
+  if(proof.signature.length!==86)return json(result);
+  result.sign='ok';
+ } catch {return json(result);}
+ let token;
+ try {
+  const get=appCredential({clientId:e.DOT_APP_CLIENT_ID,installationId:Number(e.DOT_APP_INSTALLATION_ID),repoId:Number(e.DOT_LAB_REPO_ID),privateJwk:e.DOT_APP_PRIVATE_JWK,readContents:e.DOT_FIXTURE_WITH_LAB_APP==='1'});
+  token=await get(); result.credential='ok';
+ } catch(ex){
+  result.credential=Number.isSafeInteger(ex.status)?ex.status:'failed'; return json(result);
+ }
+ try {
+  const r=await fetch('https://api.github.com/repos/'+e.DOT_LAB_REPO+'/issues/'+e.DOT_MAILBOX_PR+'/comments',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+token,accept:'application/vnd.github+json','content-type':'application/json','user-agent':'sentinela-dot-bridge','x-github-api-version':'2022-11-28'},body:'{}'});
+  result.commentStatus=r.status; result.unexpectedWrite=r.ok;
+ } catch {}
+ return json(result);
+}
 export default {async fetch(req,e){
  const p=new URL(req.url).pathname;
  if(req.method==='GET'&&p==='/healthz')return json({service:'sentinela-dot-relay',enabled:active(e)});
+ if(req.method==='POST'&&p==='/lab/diagnostics')return diagnostics(req,e);
  if(req.method!=='POST'||!active(e))return json({status:'not found'},404);
  if(p==='/lab/arm')return arm(req,e);
  if(p!=='/github/events')return json({status:'not found'},404);
