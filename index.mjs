@@ -57,8 +57,8 @@ async function preflight(e){
 // Separate diagnostic: no queue, alarms, webhook changes or valid comment.
 async function diagnostics(req,e){
  const until=Date.parse(e.DOT_LAB_DIAGNOSTIC_UNTIL??''), now=Date.now();
- if(!scoped(e)||e.DOT_PUBLIC_ENABLE!=='0'||!(until>now&&until-now<=600000))return json({status:'not found'},404);
  if(await command(req,e)!=='sentinela-dot-transport-diagnostic-v1')return json({status:'unauthorized'},401);
+ if(!scoped(e)||String(e.DOT_PUBLIC_ENABLE)!=='0'||!(until>now&&until-now<=600000))return json({status:'not found',guard:!scoped(e)?'scope':String(e.DOT_PUBLIC_ENABLE)!=='0'?'relay':'window'},404);
  const result={sign:'failed',credential:'not-run',commentStatus:null,unexpectedWrite:false};
  try {
   const {alg,...jwk}=JSON.parse(e.DOT_SIGN_PRIVATE_JWK);
@@ -83,7 +83,7 @@ async function diagnostics(req,e){
 }
 export default {async fetch(req,e){
  const p=new URL(req.url).pathname;
- if(req.method==='GET'&&p==='/healthz')return json({service:'sentinela-dot-relay',enabled:active(e)});
+ if(req.method==='GET'&&p==='/healthz')return json({service:'sentinela-dot-relay',enabled:active(e),revision:'transport-diag-2'});
  if(req.method==='POST'&&p==='/lab/diagnostics')return diagnostics(req,e);
  if(req.method!=='POST'||!active(e))return json({status:'not found'},404);
  if(p==='/lab/arm')return arm(req,e);
