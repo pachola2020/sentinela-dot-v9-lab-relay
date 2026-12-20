@@ -8,7 +8,7 @@ export function appCredential({clientId,installationId,repoId,privateJwk,readCon
   const sec=Math.floor(clock()/1000), data=part({alg:'RS256',typ:'JWT'})+'.'+part({iss:clientId,iat:sec-30,exp:sec+480});
   const key=await crypto.subtle.importKey('jwk',JSON.parse(privateJwk),{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
   const jwt=data+'.'+b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5',key,encode(data)));
-  const r=await network('https://api.github.com/app/installations/'+installationId+'/access_tokens',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+jwt,accept:'application/vnd.github+json','user-agent':'sentinela-dot-bridge','content-type':'application/json','x-github-api-version':'2022-11-28'},body:JSON.stringify({repository_ids:[repoId],permissions:readContents?{contents:'read',issues:'write'}:{issues:'write'}})});
+  const r=await network('https://api.github.com/app/installations/'+installationId+'/access_tokens',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+jwt,accept:'application/vnd.github+json','user-agent':'sentinela-dot-bridge','content-type':'application/json','x-github-api-version':'2022-11-28'},body:JSON.stringify({repository_ids:[repoId],permissions:readContents?{contents:'read',issues:'write',pull_requests:'read'}:{issues:'write'}})});
   if(!r.ok)throw Object.assign(Error('GitHub App token HTTP '+r.status),{status:r.status,transient:r.status===429||r.status>=500});
   const z=await r.json(),expires=Date.parse(z.expires_at);
   if(typeof z.token!=='string'||!z.token||!Number.isFinite(expires)||expires<clock()+60_000)throw Error('invalid token expiry');
