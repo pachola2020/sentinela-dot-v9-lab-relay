@@ -1,0 +1,11 @@
+{
+ "name":"sentinela-dot-v9-lab-relay",
+ "main":"index.mjs",
+ "compatibility_date":"2026-07-30",
+ "workers_dev":true,
+ "preview_urls":false,
+ "observability":{"enabled":false},
+ "vars":{"DOT_PUBLIC_ENABLE":"0","V9_BROKER_ENABLED":"0"},
+ "durable_objects":{"bindings":[{"name":"DOT_BRIDGE","class_name":"DotBridge"},{"name":"V9_BROKER","class_name":"V9Broker"}]},
+ "migrations":[{"tag":"lab_v1","new_sqlite_classes":["DotBridge","V9Broker"]}]
+}
