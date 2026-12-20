@@ -83,7 +83,7 @@ async function diagnostics(req,e){
 }
 export default {async fetch(req,e){
  const p=new URL(req.url).pathname;
- if(req.method==='GET'&&p==='/healthz')return json({service:'sentinela-dot-relay',enabled:active(e),revision:'transport-diag-2'});
+ if(req.method==='GET'&&p==='/healthz')return Response.json({service:'sentinela-dot-relay',enabled:active(e)},{headers:{'x-relay-revision':'transport-diag-2'}});
  if(req.method==='POST'&&p==='/lab/diagnostics')return diagnostics(req,e);
  if(req.method!=='POST'||!active(e))return json({status:'not found'},404);
  if(p==='/lab/arm')return arm(req,e);
